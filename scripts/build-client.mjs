@@ -454,7 +454,7 @@ export const INSTALL_PRUNE = [
 
 /** What a managed install keeps: what Paseo reads, the build's outputs, and the license and read-me files. */
 export const INSTALL_KEEP = [
-  ".git", ".gitignore", "LICENSE", "OVERVIEW.md", "README-zh.md", "README.md", "THIRD-PARTY-NOTICES.txt",
+  ".git", ".gitignore", "FORK.md", "LICENSE", "OVERVIEW.md", "README-zh.md", "README.md", "THIRD-PARTY-NOTICES.txt",
   "assets", "index.client.ts", "index.server.ts", "package.json", "paseo-plugin.json", "server", "shared", "tsconfig.json",
 ];
 

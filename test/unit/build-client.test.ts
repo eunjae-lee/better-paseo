@@ -109,6 +109,7 @@ describe("install build", () => {
     // A new top-level entry has to be put on one side.
     expect([...tracked].filter((entry) => !INSTALL_KEEP.includes(entry) && !INSTALL_PRUNE.includes(entry))).toEqual([]);
     expect(INSTALL_KEEP.filter((entry) => INSTALL_PRUNE.includes(entry))).toEqual([]);
+    expect(INSTALL_KEEP).toContain("FORK.md");
     // What Paseo reads at runtime, and what the install writes.
     for (const entry of [".git", "paseo-plugin.json", "package.json", "tsconfig.json", "index.server.ts", "index.client.ts", "server", "shared", "assets", "THIRD-PARTY-NOTICES.txt"]) {
       expect(INSTALL_KEEP).toContain(entry);
