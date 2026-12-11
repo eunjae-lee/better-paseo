@@ -14,6 +14,8 @@ Disabling chat hides the selector but leaves the switch reachable.
 Hiding the composer button does not change the level or disable `/bp-timeline`.
 The plugin keeps its original runtime ID, `better-paseo`, and its upstream package name, version, and manifest.
 
+The fork also backports upstream's iOS native Markdown warm-up and fallback fix (`1183c70d7dac58ff6eaad24dc28410a53df89cad`). The backport uses `EnrichedMarkdown` for all iOS prose so it does not depend on the unregistered `EnrichedMarkdownText` view. Drop this backport when syncing to a baseline that includes the fix.
+
 ## Maintenance policy
 
 Fork `main` contains only reviewed, tested updates.
