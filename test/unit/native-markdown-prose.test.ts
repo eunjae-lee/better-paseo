@@ -113,6 +113,16 @@ describe("native prose source", () => {
     expect(nativeProseSource(inline("**see [docs](https://example.com)**")).markdown)
       .toBe("**see [docs](bc-prose://0)**");
   });
+  it.each([
+    ["GitHub의 [**`eunjae-lee/better-paseo` → `main`**](https://github.com/eunjae-lee/better-paseo)이", "[**`eunjae-lee/better-paseo` → `main`**](bc-prose://0)", "https://github.com/eunjae-lee/better-paseo"],
+    ["[![preview](https://example.com/image.png)](https://example.com/docs)", "[**preview**](bc-prose://0)", "https://example.com/docs"],
+  ])("keeps only the outer link when rendering %s", (input, expected, target) => {
+    const source = nativeProseSource(inline(input), (origin) => `${origin}/favicon.ico`);
+    expect(source.markdown).toContain(expected);
+    expect(source.links).toEqual([{ kind: "url", target }]);
+    expect(inline(source.markdown).flatMap((token) => token.type === "link" && "href" in token ? [token.href] : []))
+      .toEqual(["bc-prose://0"]);
+  });
   it("links a CJK path code span like an ASCII one", () => {
     const path = "output/pdf/第4课冀中的地道战与园地四_词语整理_A4.pdf";
     const source = nativeProseSource(inline(`PDF 已放在 \`${path}\`。`));

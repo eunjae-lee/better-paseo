@@ -96,26 +96,29 @@ function proseWriter(favicon?: FaviconPolicy) {
   };
   // Links are bold (the native link style has no weight): a label is wrapped
   // once, and `bold` drops the markers of a `strong` inside it.
-  const walk = (runs: readonly Token[] = [], bold = false): string => runs.map((token): string => {
+  // A link label keeps its formatting but cannot introduce another link.
+  const walk = (runs: readonly Token[] = [], bold = false, inLink = false): string => runs.map((token): string => {
     switch (token.type) {
-      case "text": return token.tokens ? walk(token.tokens, bold) : escapeProse(softBreaks(decodeEntities(token.text)));
+      case "text": return token.tokens ? walk(token.tokens, bold, inLink) : escapeProse(softBreaks(decodeEntities(token.text)));
       case "escape": return escapeProse(token.text);
       case "br": return "\n";
       case "html": return escapeProse(token.raw);
-      case "codespan": return isPathLike(token.text)
+      case "codespan": return !inLink && isPathLike(token.text)
         ? link(code(token.text), "path", token.text) : code(token.text);
-      case "strong": return bold ? walk(token.tokens, true) : `**${walk(token.tokens, true)}**`;
-      case "em": return `_${walk(token.tokens, bold)}_`;
-      case "del": return `~~${walk(token.tokens, bold)}~~`;
+      case "strong": return bold ? walk(token.tokens, true, inLink) : `**${walk(token.tokens, true, inLink)}**`;
+      case "em": return `_${walk(token.tokens, bold, inLink)}_`;
+      case "del": return `~~${walk(token.tokens, bold, inLink)}~~`;
       case "link": {
+        if (inLink) return walk(token.tokens, bold, true);
         const path = localPath(token.href);
-        const label = bold ? walk(token.tokens, true) : `**${walk(token.tokens, true)}**`;
+        const content = walk(token.tokens, true, true);
+        const label = bold ? content : `**${content}**`;
         if (path !== null) return link(label, "file", path);
         return lead(token.href) + link(label, "url", token.href);
       }
       case "image": {
         const label = escapeProse(token.text || token.href);
-        if (token.href === INCOMPLETE_IMAGE_PLACEHOLDER) return label;
+        if (inLink || token.href === INCOMPLETE_IMAGE_PLACEHOLDER) return label;
         const path = localPath(token.href);
         return link(bold ? label : `**${label}**`, path === null ? "url" : "file", path ?? token.href);
       }
