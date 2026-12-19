@@ -1,5 +1,6 @@
 import type { PluginClientContext, PluginTimelineTransformerContribution } from "@getpaseo/plugin/client";
 import { z } from "zod";
+import { installReplyAction, ReplyActionContext } from "./client/reply-composer";
 import { contributeSettingsScreen } from "./client/settings-screen";
 import { PluginUpdateIndicator } from "./client/plugin-update-indicator";
 import { removeEmbeddedFonts, setEmbeddedFontLoader } from "./client/components/embed-fonts";
@@ -49,6 +50,7 @@ export default function contribute(client: PluginClientContext) {
   // Other clients' changes, also while no plugin row or settings page is
   // mounted (the chat switch off): the switch must be able to come back on.
   const stopPreferenceWatch = watchPreferenceChanges(client);
+  const replyAction = installReplyAction(client);
 
   // Every chat contribution follows General → Enable Better Paseo chat. Off
   // leaves the whole timeline to Paseo; the Tasks board does not depend on it.
@@ -263,7 +265,7 @@ export default function contribute(client: PluginClientContext) {
     schema: z.object({ text: z.string(), phase: z.string().optional(),
       blockIndex: z.number().int().nonnegative().optional(), messageText: z.string().optional(),
       listContinuation: z.boolean().optional(), imagePaths: z.array(z.string()).optional() }),
-    Component: LiveAssistantRenderer,
+    Component: (props) => <ReplyActionContext.Provider value={(target) => replyAction.reply({ ...target, hostId: props.host.id })}><LiveAssistantRenderer {...props} /></ReplyActionContext.Provider>,
   });
 
   // A host notice — the ⓘ row a finished background job produces — is the
@@ -324,6 +326,7 @@ export default function contribute(client: PluginClientContext) {
 
   return () => {
     stopLoadTrace();
+    replyAction.remove();
     stopPreferenceRead();
     stopPreferenceWatch();
     removeTasks();

@@ -75,6 +75,7 @@ function fakeClient(read: () => unknown, readTranslation?: () => unknown) {
       };
     },
     addTimelineRenderer: () => () => {},
+    addAttachmentSource: vi.fn(() => vi.fn()),
     addSlashCommand: () => () => {},
   };
   const active = (id: string) => registrations.filter((entry) => entry.id === id && !entry.removed);
@@ -108,6 +109,9 @@ describe("preferences read while the plugin loads", () => {
     const { contribute } = await load();
     const plugin = fakeClient(() => new Promise(() => {}));
     const cleanup = contribute(plugin.client as never);
+    expect(plugin.client.addAttachmentSource).toHaveBeenCalledOnce();
+    expect(plugin.client.addAttachmentSource.mock.calls[0]).toMatchObject([{ id: "reply", search: { name: "reply.search" } }]);
+    const removeSource = plugin.client.addAttachmentSource.mock.results[0]!.value;
     const transform = plugin.active("omp-enhanced-assistant")[0]!.transform;
     const item = (text: string, phase: string) => ({ item: { type: "assistant_message", text }, phase });
     expect(transform(item("```browser-prompt\nopen", "streaming"))).toBeDefined();
@@ -115,6 +119,7 @@ describe("preferences read while the plugin loads", () => {
     expect(transform(item("```browser-prompt\nopen\n```", "complete"))).toBeUndefined();
     expect(transform(item("````markdown\n```browser-prompt\nopen\n```\n````", "complete"))).toBeDefined();
     cleanup();
+    expect(removeSource).toHaveBeenCalledOnce();
   });
 
   it("reprojects interactive replies when handoff changes", async () => {
