@@ -1,7 +1,7 @@
 import React, { useCallback, useMemo, useRef, useState } from "react";
 import { View, Text, Pressable, StyleSheet, type LayoutChangeEvent } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
-import { Icon, Modal } from "@getpaseo/plugin/client/ui";
+import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
 import { unselectable } from "./selection";
 import { radiusV2, space } from "./theme-tokens";
 import { SHEET_SURFACE_INSET } from "../ui/tokens/sheet";
@@ -39,7 +39,7 @@ import { useTranslationSettingsState } from "../translation/settings-store";
  *
  * Paseo 0.17.5 draws its footer under a plugin reply too (`hostFooter`). The
  * host row then carries Copy, Fork, stats and the end time, so this row keeps
- * only what the host lacks — Translate, the model and thinking level, and the
+ * only what the host lacks — Translate, Reply, the model and thinking level, and the
  * turn's start time — and sits right above the host row as one block. The
  * host shows the elapsed time when it finds the turn's start; the plugin
  * cannot tell when it does not, so its own elapsed time moves to the details,
@@ -60,6 +60,7 @@ interface AssistantFooterProps {
   usage?: TurnUsage | null;
   tokens: ExtendedThemeTokens;
   translation?: { agentId: string; theme: PluginTheme; replyKey: string };
+  onReply?: () => Promise<void>;
   /** `layout.compact`: a 44pt touch target for Copy. */
   compact?: boolean;
   /**
@@ -71,7 +72,7 @@ interface AssistantFooterProps {
   hostFooter?: { spaceAbove: number } | null;
 }
 
-export function AssistantFooter({ text, at, agentName, modelId, modelName, thinkingLabel, durationMs, startedAt, usage, tokens, translation, compact = false, hostFooter = null }: AssistantFooterProps) {
+export function AssistantFooter({ text, at, agentName, modelId, modelName, thinkingLabel, durationMs, startedAt, usage, tokens, translation, onReply, compact = false, hostFooter = null }: AssistantFooterProps) {
   // The shared copy path (plan §3.8): a check for 1.2 s on success, a toast
   // on failure, and no timer left running after unmount.
   const { copied, copy } = useCopy();
@@ -100,10 +101,26 @@ export function AssistantFooter({ text, at, agentName, modelId, modelName, think
   // replayed turn spans a millisecond or two. Their live turns time normally.
   const visibleDurationMs = (agentName === "grok" || agentName === "cursor") && durationMs != null &&
     durationMs < REPLAY_COLLAPSE_MS ? null : durationMs;
+  const toast = useToast();
+  const [replyPending, setReplyPending] = useState(false);
+  const replyInFlight = useRef(false);
+  const handleReply = async () => {
+    if (!onReply || replyInFlight.current) return;
+    replyInFlight.current = true;
+    setReplyPending(true);
+    try {
+      await onReply();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not attach the reply. Try again.");
+    } finally {
+      replyInFlight.current = false;
+      setReplyPending(false);
+    }
+  };
   const settings = useTranslationSettingsState();
   const canTranslate = settings.status !== "ready" || settings.values.enabled;
   const hosted = hostFooter !== null;
-  const { fit, measure } = useOneLineFit(compact, Boolean(modelName), visibleDurationMs != null && !hosted, Boolean(translation && canTranslate), hosted, hosted && startedAt == null);
+  const { fit, measure } = useOneLineFit(compact, Boolean(modelName), visibleDurationMs != null && !hosted, Boolean(translation && canTranslate), Boolean(onReply), hosted, hosted && startedAt == null);
   const details = <FooterDetails agentName={agentName} modelId={modelId} modelName={modelName} thinkingLabel={thinkingLabel}
     startedAt={startedAt} completedAt={at.getTime()} durationMs={visibleDurationMs} usage={usage} tokens={tokens} />;
   const copyModel = useCallback(() => {
@@ -141,6 +158,17 @@ export function AssistantFooter({ text, at, agentName, modelId, modelName, think
           paddingHorizontal: space.xs,
           borderRadius: radiusV2.block,
         },
+        replyButton: {
+          width: "auto",
+          minWidth: 44,
+          height: touch ? 44 : FOOTER_HEIGHT,
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: space.xs,
+          paddingHorizontal: space.xs,
+          borderRadius: radiusV2.block,
+        },
         metadata: {
           width: "auto",
           minHeight: FOOTER_HEIGHT,
@@ -170,10 +198,10 @@ export function AssistantFooter({ text, at, agentName, modelId, modelName, think
           ...unselectable,
         },
       }),
-    [tokens, compact, hostFooter?.spaceAbove, gap.correction, lift],
+    [tokens, compact, hostFooter?.spaceAbove, gap.correction, lift, touch],
   );
 
-  if (hosted && !(translation && canTranslate) && !modelName && startedAt == null) return null;
+  if (hosted && !onReply && !(translation && canTranslate) && !modelName && startedAt == null) return null;
 
   return (
     <ToolbarHoverTintContext.Provider value>
@@ -212,6 +240,17 @@ export function AssistantFooter({ text, at, agentName, modelId, modelName, think
           </View>
         ) : (
           <WholeReplyTranslateButton agentId={translation.agentId} replyKey={translation.replyKey} text={text} theme={translation.theme} />
+        ) : null}
+        {onReply ? (
+          <ToolbarItem testID="footer-reply" label="Reply" accessibilityLabel="Reply to this response"
+            tokens={tokens} timelineAction align="start" hitSlop={0} disabled={replyPending} busy={replyPending}
+            onLayout={compact ? measure.reply : undefined} onPress={() => { void handleReply(); }}
+            buttonStyle={styles.replyButton}>
+            {({ hovered }) => <>
+              <Icon name="Reply" size={DISCLOSURE_HEADER.icon} color={hovered ? tokens.foreground : tokens.foregroundMuted} />
+              <Text style={[styles.time, hovered && styles.hovered]}>Reply</Text>
+            </>}
+          </ToolbarItem>
         ) : null}
         {modelName && fit.model ? (
           <ToolbarItem
@@ -299,13 +338,13 @@ const HOST_FOOTER_GAP = space.xs;
 /** A replayed Grok or Cursor turn spans under this; a live model turn never does. */
 const REPLAY_COLLAPSE_MS = 1_000;
 
-type FooterSlot = "copy" | "translate" | "model" | "clock" | "duration";
+type FooterSlot = "copy" | "translate" | "reply" | "model" | "clock" | "duration";
 export interface FooterFit { model: boolean; clock: boolean }
 
 /**
  * Which items one line holds, given each item's width (absent when not drawn)
  * and the row's. The clock goes first, then the model name: both stay in the
- * long-press details. Copy, Translate, and the elapsed time always stay.
+ * long-press details. Copy, Translate, Reply, and the elapsed time always stay.
  */
 export function fitOneLine(widths: Partial<Record<FooterSlot, number>>, row: number, gap: number): FooterFit {
   const span = (slots: readonly FooterSlot[]) => {
@@ -314,8 +353,8 @@ export function fitOneLine(widths: Partial<Record<FooterSlot, number>>, row: num
   };
   // Half a point of rounding must not drop an item that fits.
   const fits = (slots: readonly FooterSlot[]) => span(slots) <= row + 0.5;
-  if (fits(["copy", "translate", "model", "clock", "duration"])) return { model: true, clock: true };
-  if (fits(["copy", "translate", "model", "duration"])) return { model: true, clock: false };
+  if (fits(["copy", "translate", "reply", "model", "clock", "duration"])) return { model: true, clock: true };
+  if (fits(["copy", "translate", "reply", "model", "duration"])) return { model: true, clock: false };
   return { model: false, clock: false };
 }
 
@@ -325,19 +364,19 @@ const FIT_ALL: FooterFit = { model: true, clock: true };
  * Measures the compact row and its items. A dropped item keeps its last width,
  * so a wider row brings it back; an item not drawn at all counts for nothing.
  */
-function useOneLineFit(compact: boolean, hasModel: boolean, hasDuration: boolean, hasTranslate: boolean, hosted: boolean, noClock: boolean) {
+function useOneLineFit(compact: boolean, hasModel: boolean, hasDuration: boolean, hasTranslate: boolean, hasReply: boolean, hosted: boolean, noClock: boolean) {
   const [widths, setWidths] = useState<Partial<Record<FooterSlot | "row", number>>>({});
   const measure = useMemo(() => {
     const slot = (name: FooterSlot | "row") => (event: LayoutChangeEvent) => {
       const width = event.nativeEvent.layout.width;
       setWidths((previous) => previous[name] === width ? previous : { ...previous, [name]: width });
     };
-    return { row: slot("row"), copy: slot("copy"), model: slot("model"), clock: slot("clock"), duration: slot("duration") };
+    return { row: slot("row"), copy: slot("copy"), reply: slot("reply"), model: slot("model"), clock: slot("clock"), duration: slot("duration") };
   }, []);
-  const { row, model, duration, copy, clock } = widths;
+  const { row, model, duration, copy, clock, reply } = widths;
   // Copy is not drawn above the host's footer, nor the clock without a start time.
   const rest = { ...(hosted ? {} : { copy }), ...(noClock ? {} : { clock }) };
-  const fit = compact && row ? fitOneLine({ ...rest, ...(hasTranslate ? { translate: FOOTER_HEIGHT } : {}), ...(hasModel ? { model } : {}), ...(hasDuration ? { duration } : {}) },
+  const fit = compact && row ? fitOneLine({ ...rest, ...(hasTranslate ? { translate: FOOTER_HEIGHT } : {}), ...(hasReply ? { reply: reply ?? 64 } : {}), ...(hasModel ? { model } : {}), ...(hasDuration ? { duration } : {}) },
     row, space.sm) : FIT_ALL;
   return { fit, measure };
 }

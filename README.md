@@ -30,7 +30,7 @@ https://github.com/user-attachments/assets/afe5505c-d5da-4418-bd78-3cbcb44ef790
 > Task and approval cards, which current Paseo never feeds a plugin (see
 > [Known Limitations](docs/limitations.md)). This README describes what the fork adds and how it performs.
 
-> **Requirement:** Requires Paseo `>=0.14.0`. Install via `paseo plugin install roundreddot/better-paseo` (see [Installation Guide](docs/install.md)).
+> **Requirement:** Requires Paseo `>=0.16.0`. Install via `paseo plugin install roundreddot/better-paseo` (see [Installation Guide](docs/install.md)).
 
 ## Highlights
 

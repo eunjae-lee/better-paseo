@@ -50,6 +50,7 @@ vi.mock("../../client/components/markdown/markdown-view", async () => {
 
 import { LiveAssistantRenderer, LiveToolCallRenderer, type LiveAssistantPayload, type LiveToolCallPayload } from "../../client/live-renderers";
 import { AssistantFooter } from "../../client/components/turn-footer";
+import { installReplyAction, ReplyActionContext, type ReplyComposer } from "../../client/reply-composer";
 import { assistantRows } from "../../client/assistant-transform";
 import { translateTimelineItemRpc } from "../../shared/timeline-translation";
 import { providerFamilyRpc } from "../../shared/provider-family-rpc";
@@ -77,6 +78,53 @@ afterEach(() => {
 });
 
 describe.each(["web", "ios"] as const)("completed-turn toolbar on %s", (platform) => {
+  it.each([false, true].flatMap((hostFooter) => [false, true].flatMap((split) =>
+    [false, true].map((running) => ({ hostFooter, split, running })))))
+  ("quotes the complete original response, translation off, host=$hostFooter split=$split running=$running", async ({ hostFooter, split, running }) => {
+    runtime.hostFooter = hostFooter;
+    runtime.agent.status = running ? "running" : "idle";
+    publishTranslationSettings({ status: "ready", revision: "reply-off", values: { ...DEFAULT_TIMELINE_TRANSLATION_SETTINGS, enabled: false } });
+    const text = split ? "First paragraph.\n\n" + "Long second paragraph. ".repeat(850) : "Short **original** answer.";
+    const refetch = vi.fn<PaseoAgentTimelineHandle["refetch"]>(async () => page([
+      entry({ type: "user_message", text: "prompt" }, 1, 1000, "one"),
+      entry({ type: "assistant_message", text }, 2, 2000, "one"),
+      entry({ type: "reasoning", text: "Later activity" }, 3, 3000, "one"),
+      ...(running ? [entry({ type: "user_message", text: "Next prompt" }, 4, 4000, "two")] : []),
+    ]));
+    const release = Object.assign(vi.fn(), { ready: Promise.resolve(), subscriptionId: "s", release: async () => {} });
+    runtime.api = { agents: { ref: () => ({ timeline: { refetch, subscribe: () => release } }) }, providers: { listModels: async () => catalog } };
+    const attachments: ReplyComposer["attachments"][number][] = [];
+    const focus = vi.fn(async () => {});
+    const composer: ReplyComposer = { context: "agent", attachments,
+      addAttachment: (attachment) => { attachments.push(attachment); }, removeAttachment: vi.fn(), focus };
+    const composers = vi.fn(() => [composer]);
+    const action = installReplyAction({ addAttachmentSource: () => () => {}, composers });
+    let renderer!: ReturnType<typeof TestRenderer.create>;
+    const render = (phase: string) => React.createElement(ReplyActionContext.Provider, { value: (target) => action.reply({ ...target, hostId: "local" }) },
+      assistantRows(text, phase).map((item, index) => React.createElement(LiveAssistantRenderer, {
+        key: index, agentId: "quote-original", theme, host: { id: "local", label: "Local" },
+        layout: { platform, compact: platform !== "web" }, timestamp: new Date(2000), item,
+      } satisfies PluginTimelineItemProps<LiveAssistantPayload> & React.Attributes)));
+    await act(async () => { renderer = TestRenderer.create(render("streaming")); });
+    try {
+      expect(renderer.root.findAllByProps({ testID: "footer-reply" })).toHaveLength(0);
+      await act(async () => { renderer.update(render("complete")); });
+      const replies = renderer.root.findAllByType("Pressable" as never)
+        .filter((node) => node.props.accessibilityLabel === "Reply to this response");
+      expect(replies).toHaveLength(1);
+      expect(renderer.root.findAllByProps({ testID: "footer-translate" })).toHaveLength(0);
+      await act(async () => { replies[0]!.props.onPress(); });
+      expect(composers).toHaveBeenCalledExactlyOnceWith({ agentId: "quote-original" });
+      expect(attachments).toHaveLength(1);
+      expect(attachments[0]!.sourceId).toBe("reply");
+      expect(attachments[0]!.item.id).toBe('["local","quote-original",2000]');
+      expect(attachments[0]!.item.text).toContain("> " + (split ? "First paragraph." : "Short **original** answer."));
+      expect(attachments[0]!.item.text.includes("[Excerpt truncated")).toBe(split);
+      expect(focus).toHaveBeenCalledOnce();
+      expect(runtime.copyText).not.toHaveBeenCalled();
+    } finally { act(() => renderer.unmount()); action.remove(); }
+  });
+
   it.each(["codex", "claude", "my-codex", "my-claude", "gemini", "grok"].flatMap((provider) => [false, true].map((split) => ({ provider, split }))))("enables Codex directives only for $provider replies, split=$split", async ({ provider, split }) => {
     runtime.agent.provider = provider;
     const refetch = vi.fn<PaseoAgentTimelineHandle["refetch"]>(async () => page([]));

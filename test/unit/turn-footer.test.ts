@@ -37,6 +37,7 @@ import { seedMarkBitmaps } from "../../client/components/marks";
 import { updateEnhancerPreferences } from "../../client/preferences";
 import { TOOLBAR_TOOLTIP_MS } from "../../client/ui/toolbar-button";
 import { formatFullStamp } from "../../client/ui/time";
+import { DEFAULT_TIMELINE_TRANSLATION_SETTINGS, publishTranslationSettings, resetTranslationSettingsStoreForTests } from "../../client/translation/settings-store";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const tokens = buildThemeTokens({ surface0: "#fff", surface1: "#eee", surface2: "#ddd", border: "#ccc",
@@ -58,11 +59,58 @@ beforeEach(() => {
 });
 afterEach(() => {
   input.pointer = false;
+  resetTranslationSettingsStoreForTests();
   vi.useRealTimers();
   updateEnhancerPreferences({ language: "system" });
 });
 
 describe("assistant footer", () => {
+  it.each(["ios", "android", "web"])("keeps Reply touch-accessible above a host footer with translation disabled on %s", async (platform) => {
+    const globals = globalThis as { __rnMockOS?: string };
+    const previous = globals.__rnMockOS;
+    globals.__rnMockOS = platform;
+    publishTranslationSettings({ status: "ready", revision: "reply-test", values: { ...DEFAULT_TIMELINE_TRANSLATION_SETTINGS, enabled: false } });
+    const onReply = vi.fn(async () => {});
+    let renderer!: ReturnType<typeof TestRenderer.create>;
+    act(() => { renderer = TestRenderer.create(React.createElement(AssistantFooter, {
+      text, at, tokens, compact: true, hostFooter: { spaceAbove: 20 }, onReply,
+    })); });
+    try {
+      const button = renderer.root.findAllByType("Pressable" as never)
+        .find((node) => node.props.accessibilityLabel === "Reply to this response")!;
+      expect(button.props.accessibilityRole).toBe("button");
+      expect(StyleSheet.flatten(button.props.style)).toMatchObject({ width: "auto", minWidth: 44, height: 44 });
+      expect(button.props.hitSlop).toBe(0);
+      expect(button.findAllByType("Text" as never).map((node) => node.props.children)).toContain("Reply");
+      expect(renderer.root.findAllByProps({ testID: "footer-translate" })).toHaveLength(0);
+      await act(async () => { button.props.onPress(); });
+      expect(onReply).toHaveBeenCalledOnce();
+      expect(clipboard.copyText).not.toHaveBeenCalled();
+      expect(sheets(renderer)).toHaveLength(0);
+    } finally { act(() => renderer.unmount()); globals.__rnMockOS = previous; }
+  });
+
+  it("disables Reply while focus is pending, reports failure and allows retry", async () => {
+    let reject!: (error: Error) => void;
+    const onReply = vi.fn(() => new Promise<void>((_resolve, fail) => { reject = fail; }));
+    let renderer!: ReturnType<typeof TestRenderer.create>;
+    act(() => { renderer = TestRenderer.create(React.createElement(AssistantFooter, { text, at, tokens, onReply })); });
+    try {
+      const button = () => renderer.root.findAllByType("Pressable" as never)
+        .find((node) => node.props.accessibilityLabel === "Reply to this response")!;
+      const press = button().props.onPress;
+      act(() => { press(); press(); });
+      expect(onReply).toHaveBeenCalledOnce();
+      expect(button().props.accessibilityState).toMatchObject({ busy: true, disabled: true });
+      await act(async () => { reject(new Error("Composer could not take focus")); });
+      expect(clipboard.error).toHaveBeenCalledExactlyOnceWith("Composer could not take focus");
+      expect(button().props.disabled).toBe(false);
+      onReply.mockImplementation(async () => {});
+      await act(async () => { button().props.onPress(); });
+      expect(onReply).toHaveBeenCalledTimes(2);
+    } finally { act(() => renderer.unmount()); }
+  });
+
   it.each(["ios", "web"].flatMap((platform) => [0, 1, 82000].flatMap((durationMs) =>
     ["grok", "cursor", "codex"].map((agentName) => ({ platform, durationMs, agentName })))))
   ("hides only replay-collapsed Grok and Cursor timing: $platform $agentName $durationMs", ({ platform, agentName, durationMs }) => {
@@ -926,6 +974,12 @@ describe("compact footer on one line", () => {
       expect(row.props.onLayout).toBeUndefined();
       expect(shown(renderer)).toEqual(["Copy reply", "Turn details", "Start time", "Elapsed time:"]);
     } finally { act(() => renderer.unmount()); }
+  });
+
+  it("reserves Reply before dropping metadata on narrow rows", () => {
+    expect(fitOneLine({ translate: 24, reply: 64, model: 84, clock: 54 }, 250, 8)).toEqual({ model: true, clock: true });
+    expect(fitOneLine({ translate: 24, reply: 64, model: 84, clock: 54 }, 210, 8)).toEqual({ model: true, clock: false });
+    expect(fitOneLine({ translate: 24, reply: 64, model: 84, clock: 54 }, 120, 8)).toEqual({ model: false, clock: false });
   });
 
   it("counts only the items it draws", () => {
