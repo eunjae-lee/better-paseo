@@ -9,7 +9,7 @@ export const replyAttachmentSearch = defineRpc({
 
 export const replyAttachmentSource = defineAttachmentSource({
   id: "reply",
-  title: "Reply",
+  title: "\u200B",
   icon: "Reply",
   pickerTitle: "Use Reply below an assistant response",
   searchPlaceholder: "Choose a response in the conversation",
