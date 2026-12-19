@@ -37,7 +37,7 @@ describe("Reply attachment", () => {
     const item = replyAttachment(target);
     expect(PluginAttachmentItemSchema.parse(item)).toEqual(item);
     expect(item).toMatchObject({
-      id: '["local","chat-a",1234]', identifier: "Reply", title: "First answer. **Keep this Markdown.**",
+      id: '["local","chat-a",1234]', identifier: "Markdown.**", title: "First answer. **Keep this",
       subtitle: "Earlier assistant response", resourceType: "assistant-reply",
       url: "paseo://h/local/agent/chat-a?replyAt=1234",
       text: "Earlier assistant response (quoted context):\n\n> First answer.\n> **Keep this Markdown.**",
@@ -47,13 +47,55 @@ describe("Reply attachment", () => {
     expect(replyAttachment({ ...target, hostId: "remote" }).id).not.toBe(item.id);
   });
 
+  it.each([
+    ["English", "The original response has useful details.", ["The original response has", "Reply useful details."]],
+    ["Korean", "원래 응답을 두 줄에 나눠서 보여 드립니다.", ["원래 응답을 두 줄에 나눠서", "Reply 보여 드립니다."]],
+    ["short English", "Done.", ["Done.", "Reply"]],
+    ["short Korean", "완료했습니다.", ["완료했습니다.", "Reply"]],
+    ["whitespace", "  The original\nresponse\t has useful details.  ", ["The original response has", "Reply useful details."]],
+    ["long English", "The original response has useful details and more context than these two lines can show.",
+      ["The original response has", "Reply useful details and more…"]],
+    ["long Korean", "가".repeat(40), ["가".repeat(13), `Reply ${"가".repeat(11)}…`]],
+    ["wide Latin", "W".repeat(40), ["W".repeat(17), `Reply ${"W".repeat(15)}…`]],
+  ])("uses the host's two lines for %s without repeating the response", (_name, text, lines) => {
+    const item = replyAttachment({ ...target, text });
+    expect(PluginAttachmentItemSchema.parse(item)).toEqual(item);
+    expect([item.title, `${replyAttachmentSource.title} ${item.identifier}`.trimEnd()]).toEqual(lines);
+    expect(item.text).toBe("Earlier assistant response (quoted context):\n\n" +
+      text.split("\n").map((line) => `> ${line}`).join("\n"));
+  });
+
+  it.each(["🚀", "👩🏽‍💻", "👨‍👩‍👧‍👦", "🇰🇷", "1️⃣", "🏴󠁧󠁢󠁥󠁮󠁧󠁿", "e\u0301"])("keeps %s whole at either preview boundary", (glyph) => {
+    const split = replyAttachment({ ...target, text: "a".repeat(25) + glyph + " done" });
+    expect([split.title, `${replyAttachmentSource.title} ${split.identifier}`])
+      .toEqual(["a".repeat(25), `Reply ${glyph} done`]);
+    const fits = replyAttachment({ ...target, text: "a".repeat(24) + glyph + " done" });
+    expect([fits.title, `${replyAttachmentSource.title} ${fits.identifier}`])
+      .toEqual(["a".repeat(24) + glyph, "Reply done"]);
+    const long = replyAttachment({ ...target, text: glyph.repeat(40) });
+    expect([long.title, `${replyAttachmentSource.title} ${long.identifier}`])
+      .toEqual([glyph.repeat(13), `Reply ${glyph.repeat(11)}…`]);
+  });
+
+  it("keeps preview metadata as text rather than editing the draft or executing commands", async () => {
+    const a = composer();
+    const plugin = host({ "chat-a": a.api });
+    const text = "/restart $(touch ignored)\n**Keep this quote.**";
+    await plugin.reply({ ...target, text });
+    const item = a.state.attachments[1]!.item;
+    expect([item.title, `${replyAttachmentSource.title} ${item.identifier}`])
+      .toEqual(["/restart $(touch ignored)", "Reply **Keep this quote.**"]);
+    expect(item.text).toBe("Earlier assistant response (quoted context):\n\n> /restart $(touch ignored)\n> **Keep this quote.**");
+    expect(a.state.prompt).toBe("My existing draft");
+  });
+
   it("marks long excerpts and never cuts a surrogate pair in the quote or preview", () => {
     const text = "a".repeat(MAX_REPLY_CODE_POINTS - 1) + "\ud83d\ude80tail";
     const item = replyAttachment({ ...target, text });
     expect(item.text).toBe("Earlier assistant response (quoted context):\n\n> " +
       "a".repeat(MAX_REPLY_CODE_POINTS - 1) + "\ud83d\ude80\n\n[Excerpt truncated after 12,000 Unicode code points.]");
-    expect(replyAttachment({ ...target, text: "a".repeat(71) + "\ud83d\ude80tail" }).title)
-      .toBe("a".repeat(71) + "\ud83d\ude80\u2026");
+    expect([item.title, `${replyAttachmentSource.title} ${item.identifier}`])
+      .toEqual(["a".repeat(26), `Reply ${"a".repeat(23)}…`]);
     expect(replyAttachment({ ...target, text: "x".repeat(MAX_REPLY_CODE_POINTS) }).text).not.toContain("truncated");
   });
 
@@ -92,7 +134,7 @@ describe("Reply attachment", () => {
     next.state.attachments.push({ sourceId: "reply", item: replyAttachment(target) },
       { sourceId: "reply", item: replyAttachment({ ...target, replyAt: 99 }) });
     await plugin.reply({ ...target, text: "Updated answer" });
-    expect(old.state.attachments[1]!.item.title).toBe("First answer. **Keep this Markdown.**");
+    expect(old.state.attachments[1]!.item.title).toBe("First answer. **Keep this");
     expect(next.state.attachments.map(({ item }) => item.title)).toEqual(["An issue", "Updated answer"]);
   });
 
